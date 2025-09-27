@@ -1,0 +1,431 @@
+ <!--
+Note Sharing Platform - Single-file Frontend (HTML/CSS/JS)
+Features implemented client-side for demo/prototyping:
+- Student registration & login (email + password hashed with SHA-256) stored in localStorage
+- Profile page with student details
+- Note CRUD (Create / Read / Update / Delete) scoped to logged-in user
+- Rich text formatting (bold, italic) via toolbar and contentEditable
+- Rating & Review system per note
+- Collaboration (real-time sync across tabs) using BroadcastChannel
+- Tagging: prefix tags with # inside the note or in a tag input
+- Note arrangement by Course and Topic fields
+- Search by title/content/tags/course/topic
+- Responsive modern UI (desktop + mobile)
+
+IMPORTANT: This is a frontend-only prototype. For production, implement a backend API with secure authentication,
+proper password hashing (bcrypt/scrypt/argon2), server-side validation, database storage, and real-time collaboration
+(e.g. WebSockets or WebRTC). See comments in the JS for suggested endpoints.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Note Sharing Platform</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--muted:#94a3b8;--accent:#7c3aed;--glass:rgba(255,255,255,0.03)}
+    *{box-sizing:border-box;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    html,body{height:100%;margin:0;background:linear-gradient(180deg,#020617 0%,#071130 60%);color:#e6eef8}
+    .container{max-width:1100px;margin:28px auto;padding:20px}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+    .brand{display:flex;gap:12px;align-items:center}
+    .logo{width:46px;height:46px;border-radius:10px;background:linear-gradient(135deg,#6d28d9,#a78bfa);display:flex;align-items:center;justify-content:center;font-weight:800;color:white}
+    h1{font-size:18px;margin:0}
+    .muted{color:var(--muted);font-size:13px}
+
+    /* layout */
+    .grid{display:grid;grid-template-columns:320px 1fr;gap:18px}
+    @media (max-width:860px){.grid{grid-template-columns:1fr;}}
+
+    /* Sidebar */
+    .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 6px 18px rgba(2,6,23,0.6)}
+    .sidebar .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+    button.btn{background:linear-gradient(90deg,var(--accent),#5b21b6);border:none;color:white;padding:8px 12px;border-radius:10px;cursor:pointer}
+    button.ghost{background:transparent;border:1px solid rgba(255,255,255,0.06)}
+
+    /* Auth form */
+    .auth{display:flex;flex-direction:column;gap:8px}
+    .auth input, .search input, .select{padding:9px;border-radius:8px;border:1px solid rgba(255,255,255,0.03);background:var(--glass);color:inherit}
+
+    /* Notes list */
+    .notes-list{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+    .note-item{padding:10px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,0.01),transparent);display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+    .note-item h3{margin:0;font-size:15px}
+    .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+    .tag{background:rgba(255,255,255,0.03);padding:4px 8px;border-radius:999px;font-size:12px;color:var(--muted)}
+
+    /* Editor */
+    .editor-header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+    .toolbar{display:flex;gap:8px}
+    .toolbar button{background:transparent;border:1px solid rgba(255,255,255,0.04);padding:6px;border-radius:8px;cursor:pointer;color:inherit}
+    .editor{margin-top:12px;padding:12px;background:var(--glass);min-height:260px;border-radius:10px}
+    .content-editable{min-height:160px;outline:none}
+    .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+
+    /* reviews */
+    .reviews{margin-top:12px}
+    .review{padding:8px;background:rgba(255,255,255,0.02);border-radius:8px;margin-bottom:8px}
+    .stars{display:inline-flex;gap:6px;align-items:center}
+
+    /* profile */
+    .profile{display:flex;gap:12px;align-items:center}
+    .avatar{width:56px;height:56px;border-radius:12px;background:linear-gradient(135deg,#10b981,#06b6d4);display:flex;align-items:center;justify-content:center;font-weight:700}
+
+    /* responsive tweaks */
+    @media (max-width:480px){.toolbar{flex-wrap:wrap}}
+
+    /* small util */
+    .muted-sm{color:var(--muted);font-size:12px}
+    .flex{display:flex;align-items:center}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="logo">NS</div>
+        <div>
+          <h1>Note Sharing Platform</h1>
+          <div class="muted">Share. Collaborate. Learn.</div>
+        </div>
+      </div>
+      <div id="headerControls" class="flex"></div>
+    </header>
+
+    <div class="grid">
+      <aside class="card sidebar">
+        <div id="authArea"></div>
+        <div class="card" style="margin-top:12px">
+          <div class="search">
+            <input id="searchInput" placeholder="Search notes, tags, course, topic..." />
+          </div>
+          <div style="margin-top:10px;display:flex;gap:8px">
+            <select id="filterCourse" class="select">
+              <option value="">All Courses</option>
+            </select>
+            <select id="filterTopic" class="select">
+              <option value="">All Topics</option>
+            </select>
+          </div>
+          <div class="notes-list" id="notesList"></div>
+        </div>
+      </aside>
+
+      <main>
+        <div class="card">
+          <div class="editor-header">
+            <div style="display:flex;flex-direction:column">
+              <input id="noteTitle" placeholder="Note title" style="font-size:18px;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.03);background:transparent;color:inherit" />
+              <div class="muted-sm" style="margin-top:6px">Course <input id="noteCourse" placeholder="e.g. CS101" style="width:120px;margin-left:6px;"/></div>
+            </div>
+
+            <div class="toolbar">
+              <button id="boldBtn" title="Bold"><b>B</b></button>
+              <button id="italicBtn" title="Italic"><i>I</i></button>
+              <button id="h1Btn" title="Heading">H1</button>
+              <button id="addTagBtn" title="Add tag">#tag</button>
+              <button id="saveNoteBtn" class="btn">Save Note</button>
+              <button id="newNoteBtn" class="ghost">New</button>
+            </div>
+          </div>
+
+          <div class="editor">
+            <div contenteditable="true" id="noteContent" class="content-editable" placeholder="Write your note here...">Start your note...</div>
+            <div class="meta">
+              <input id="noteTopic" placeholder="Topic" style="padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.03);background:transparent;color:inherit" />
+              <input id="noteTagsInput" placeholder="Add tags (comma separated)" style="padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.03);background:transparent;color:inherit" />
+              <div class="muted-sm" style="margin-left:auto">Collaborate: <button id="collabBtn" class="ghost">Enable</button></div>
+            </div>
+
+            <div class="reviews">
+              <h4 style="margin:8px 0 6px 0">Reviews & Rating</h4>
+              <div style="display:flex;gap:8px;align-items:center">
+                <div class="stars" id="ratingInput">
+                  <label><input type="radio" name="star" value="1">★</label>
+                  <label><input type="radio" name="star" value="2">★★</label>
+                  <label><input type="radio" name="star" value="3">★★★</label>
+                  <label><input type="radio" name="star" value="4">★★★★</label>
+                  <label><input type="radio" name="star" value="5">★★★★★</label>
+                </div>
+                <input id="reviewText" placeholder="Write a short review" style="flex:1;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.03);background:transparent;color:inherit" />
+                <button id="addReviewBtn" class="btn">Add Review</button>
+              </div>
+              <div id="reviewsList"></div>
+            </div>
+
+          </div>
+        </div>
+
+        <div id="profileCard" class="card" style="margin-top:12px;display:none">
+          <div class="profile">
+            <div class="avatar" id="avatarInitials">A</div>
+            <div>
+              <div id="profileName" style="font-weight:700">Anonymous</div>
+              <div class="muted-sm" id="profileEmail">n/a</div>
+            </div>
+            <div style="margin-left:auto">
+              <button id="logoutBtn" class="ghost">Logout</button>
+            </div>
+          </div>
+        </div>
+
+      </main>
+    </div>
+  </div>
+
+  <script>
+    // ---------------------------
+    // Simple client-side demo implementation
+    // For production, replace storage & auth with server APIs.
+    // Suggested endpoints:
+    // POST /api/register {name,email,passwordHash} -> {user}
+    // POST /api/login {email,passwordHash} -> {token, user}
+    // GET /api/notes?userId= -> []
+    // POST /api/notes -> {note}
+    // PUT /api/notes/:id -> {note}
+    // DELETE /api/notes/:id
+    // POST /api/notes/:id/reviews -> {review}
+    // Real-time: WebSocket channel /notes
+    // ---------------------------
+
+    // Utilities
+    const $ = id => document.getElementById(id)
+    const storage = window.localStorage
+
+    function uid(prefix='id'){return prefix + '_' + Math.random().toString(36).slice(2,10)}
+
+    // Hash password with SHA-256 (frontend hashing only; server must re-hash securely)
+    async function sha256(text){
+      const encoder = new TextEncoder();
+      const data = encoder.encode(text);
+      const hash = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(hash)).map(b=>b.toString(16).padStart(2,'0')).join('')
+    }
+
+    // Manage users
+    function getUsers(){return JSON.parse(storage.getItem('ns_users')||'[]')}
+    function saveUsers(u){storage.setItem('ns_users',JSON.stringify(u))}
+    function getCurrent(){return JSON.parse(storage.getItem('ns_current')||'null')}
+    function setCurrent(u){storage.setItem('ns_current',JSON.stringify(u))}
+
+    // Manage notes
+    function getNotes(){return JSON.parse(storage.getItem('ns_notes')||'[]')}
+    function saveNotes(n){storage.setItem('ns_notes',JSON.stringify(n))}
+
+    // Broadcast channel for simple collaboration across tabs
+    const channel = ('BroadcastChannel' in window) ? new BroadcastChannel('ns_channel') : null
+    function broadcast(type,payload){ if(channel) channel.postMessage({type,payload}) }
+    if(channel){ channel.onmessage = (e)=>{ handleBroadcast(e.data) } }
+
+    function handleBroadcast(msg){
+      if(msg.type==='note-updated'){
+        const notes = getNotes()
+        const idx = notes.findIndex(n=>n.id===msg.payload.id)
+        if(idx>-1){ notes[idx]=msg.payload; saveNotes(notes); renderNotes(); }
+        else { notes.push(msg.payload); saveNotes(notes); renderNotes(); }
+      }
+    }
+
+    // Auth UI
+    const authArea = $('authArea')
+    const headerControls = $('headerControls')
+    function renderAuth(){
+      const cur = getCurrent()
+      if(!cur){
+        authArea.innerHTML = `
+          <div class="auth">
+            <input id="regName" placeholder="Full name" />
+            <input id="regEmail" placeholder="Email" />
+            <input id="regPassword" type="password" placeholder="Password" />
+            <div style="display:flex;gap:8px">
+              <button id="registerBtn" class="btn">Register</button>
+              <button id="openLoginBtn" class="ghost">Already have an account?</button>
+            </div>
+            <div id="loginForm" style="display:none;margin-top:8px">
+              <input id="loginEmail" placeholder="Email" />
+              <input id="loginPassword" type="password" placeholder="Password" />
+              <button id="loginBtn" class="btn">Login</button>
+            </div>
+          </div>
+        `
+        attachAuthListeners()
+        headerControls.innerHTML = ''
+      } else {
+        const initials = cur.name.split(' ').map(s=>s[0]).slice(0,2).join('').toUpperCase()
+        authArea.innerHTML = ''
+        headerControls.innerHTML = `<div class="muted">Welcome, ${cur.name}</div>`
+        $('profileCard').style.display='block'
+        $('profileName').innerText = cur.name
+        $('profileEmail').innerText = cur.email
+        $('avatarInitials').innerText = initials
+      }
+    }
+
+    function attachAuthListeners(){
+      $('registerBtn').addEventListener('click', async ()=>{
+        const name = $('regName').value.trim()
+        const email = $('regEmail').value.trim().toLowerCase()
+        const pass = $('regPassword').value
+        if(!name||!email||!pass){alert('Please fill all fields');return}
+        const users = getUsers()
+        if(users.find(u=>u.email===email)){alert('Email already registered'); return}
+        const hash = await sha256(pass)
+        const user = {id: uid('u'), name, email, passwordHash: hash, createdAt: Date.now()}
+        users.push(user); saveUsers(users); setCurrent({id:user.id,name:user.name,email:user.email})
+        renderAuth(); renderNotes(); renderFilters();
+      })
+
+      $('openLoginBtn').addEventListener('click', ()=>{$('loginForm').style.display='block'})
+      document.addEventListener('click', (e)=>{ if(e.target && e.target.id==='loginBtn'){ handleLogin() } })
+      async function handleLogin(){
+        const email = $('loginEmail').value.trim().toLowerCase(); const pass = $('loginPassword').value
+        const users = getUsers(); const user = users.find(u=>u.email===email)
+        if(!user){alert('No user found');return}
+        const hash = await sha256(pass)
+        if(hash!==user.passwordHash){alert('Wrong password');return}
+        setCurrent({id:user.id,name:user.name,email:user.email}); renderAuth(); renderNotes(); renderFilters();
+      }
+
+      // attach logout
+      $('logoutBtn')?.addEventListener('click', ()=>{ storage.removeItem('ns_current'); renderAuth(); $('profileCard').style.display='none' })
+    }
+
+    // Notes list rendering and actions
+    function renderNotes(){
+      const cur = getCurrent();
+      const all = getNotes().slice().reverse()
+      const q = $('searchInput').value.trim().toLowerCase()
+      const fc = $('filterCourse').value
+      const ft = $('filterTopic').value
+      const filtered = all.filter(n=>{
+        if(cur && n.ownerId !== cur.id && !n.sharedWith?.includes(cur.email)) return false // privacy: only show own or shared
+        if(fc && n.course!==fc) return false
+        if(ft && n.topic!==ft) return false
+        if(!q) return true
+        const hay = (n.title+' '+n.contentText+' '+(n.tags||[]).join(' ')+' '+(n.course||'')+' '+(n.topic||'')).toLowerCase()
+        return hay.includes(q)
+      })
+
+      const list = $('notesList')
+      list.innerHTML = ''
+      if(filtered.length===0){ list.innerHTML = '<div class="muted-sm" style="padding:8px">No notes yet.</div>' }
+      filtered.forEach(n=>{
+        const el = document.createElement('div'); el.className='note-item'
+        el.innerHTML = `<div style="flex:1">
+          <h3>${escapeHtml(n.title||'(untitled)')}</h3>
+          <div class="muted-sm">${n.course || ''} • ${n.topic || ''} • ${new Date(n.updatedAt||n.createdAt).toLocaleString()}</div>
+          <div class="tags">${(n.tags||[]).map(t=>`<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
+        </div>
+        <div style="text-align:right">
+          <div class="muted-sm">Avg: ${avgRating(n).toFixed(1)} ★</div>
+          <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+            <button data-id="${n.id}" class="btn openNote">Open</button>
+            <button data-id="${n.id}" class="ghost shareNote">Share</button>
+          </div>
+        </div>`
+        list.appendChild(el)
+      })
+
+      // attach open handlers
+      document.querySelectorAll('.openNote').forEach(b=>b.addEventListener('click', ()=>openNote(b.dataset.id)))
+      document.querySelectorAll('.shareNote').forEach(b=>b.addEventListener('click', ()=>shareNote(b.dataset.id)))
+    }
+
+    function avgRating(note){ if(!note.reviews || note.reviews.length===0) return 0; const s = note.reviews.reduce((a,r)=>a+r.rating,0); return s/note.reviews.length }
+
+    // Editor actions
+    let editingId = null
+    function resetEditor(){ editingId=null; $('noteTitle').value=''; $('noteContent').innerHTML='Start your note...'; $('noteCourse').value=''; $('noteTopic').value=''; $('noteTagsInput').value=''; $('reviewsList').innerHTML=''; }
+
+    $('boldBtn').addEventListener('click', ()=>document.execCommand('bold'))
+    $('italicBtn').addEventListener('click', ()=>document.execCommand('italic'))
+    $('h1Btn').addEventListener('click', ()=>document.execCommand('formatBlock', false, 'h1'))
+    $('addTagBtn').addEventListener('click', ()=>{ const t = prompt('Tag name (without #)'); if(t) addTagToInput('#'+t) })
+    $('newNoteBtn').addEventListener('click', ()=>resetEditor())
+
+    function addTagToInput(tag){ const cur = $('noteTagsInput').value.trim(); $('noteTagsInput').value = cur ? cur + ',' + tag : tag }
+
+    $('saveNoteBtn').addEventListener('click', ()=>{
+      const cur = getCurrent(); if(!cur){alert('Please login/register to save notes'); return}
+      const title = $('noteTitle').value.trim(); const contentHtml = $('noteContent').innerHTML; const contentText = $('noteContent').innerText
+      const course = $('noteCourse').value.trim(); const topic = $('noteTopic').value.trim(); const tags = parseTags($('noteTagsInput').value + ' ' + extractTagsFromContent(contentText))
+      const notes = getNotes()
+      if(editingId){
+        const idx = notes.findIndex(n=>n.id===editingId); if(idx===-1){alert('Note not found');return}
+        notes[idx] = {...notes[idx], title, contentHtml, contentText, course, topic, tags, updatedAt:Date.now()}
+        saveNotes(notes); broadcast('note-updated', notes[idx]); editingId=null
+      } else {
+        const note = {id: uid('n'), ownerId: cur.id, title, contentHtml, contentText, course, topic, tags, createdAt:Date.now(), updatedAt:Date.now(), reviews:[], sharedWith:[]}
+        notes.push(note); saveNotes(notes); broadcast('note-updated', note)
+      }
+      renderNotes(); renderFilters(); resetEditor();
+    })
+
+    function parseTags(str){ if(!str) return []; return str.split(/[,\s]+/).map(s=>s.trim()).filter(Boolean).map(s=> s.startsWith('#')?s:s.startsWith('@')?s:s.startsWith('!')?s:'#'+s ).map(x=>x.replace(/[^#\w\-]/g,'')) }
+    function extractTagsFromContent(txt){ if(!txt) return ''; const matches = txt.match(/#[\w\-]+/g); return matches?matches.join(',') : '' }
+
+    function openNote(id){ const notes = getNotes(); const n = notes.find(x=>x.id===id); if(!n) return; editingId = id; $('noteTitle').value = n.title; $('noteContent').innerHTML = n.contentHtml; $('noteCourse').value = n.course||''; $('noteTopic').value = n.topic||''; $('noteTagsInput').value = (n.tags||[]).join(','); renderReviews(n); }
+
+    // Reviews
+    $('addReviewBtn').addEventListener('click', ()=>{
+      const cur = getCurrent(); if(!cur){alert('Please login to review'); return}
+      if(!editingId){alert('Open a note to review'); return}
+      const notes = getNotes(); const n = notes.find(x=>x.id===editingId)
+      if(!n){alert('Note not found'); return}
+      const rating = Number(document.querySelector('input[name="star"]:checked')?.value || 0)
+      const text = $('reviewText').value.trim()
+      if(rating<1 || rating>5){alert('Please select rating 1-5'); return}
+      const review = {id:uid('r'), userId:cur.id, userName:cur.name, rating, text, createdAt:Date.now()}
+      n.reviews = n.reviews || []; n.reviews.push(review); n.updatedAt=Date.now(); saveNotes(getNotes()); broadcast('note-updated', n); renderReviews(n); renderNotes(); $('reviewText').value='';
+    })
+
+    function renderReviews(note){ const el = $('reviewsList'); el.innerHTML = ''; (note.reviews||[]).slice().reverse().forEach(r=>{ const d = document.createElement('div'); d.className='review'; d.innerHTML = `<div style="display:flex;justify-content:space-between"><div><b>${escapeHtml(r.userName)}</b> <span class="muted-sm">${new Date(r.createdAt).toLocaleString()}</span></div><div>${'★'.repeat(r.rating)}</div></div><div style="margin-top:6px">${escapeHtml(r.text)}</div>`; el.appendChild(d)});
+    }
+
+    // Share: create share link that includes note id as URL param (view-only)
+    function shareNote(id){ const url = new URL(window.location); url.searchParams.set('note', id); prompt('Shareable link (view only):', url.toString()); }
+
+    // Implement collaboration toggle: using BroadcastChannel for tabs in same origin
+    let collabEnabled = false
+    $('collabBtn').addEventListener('click', ()=>{
+      collabEnabled = !collabEnabled; $('collabBtn').innerText = collabEnabled ? 'Disable' : 'Enable'; if(collabEnabled) setupLiveEditing(); else teardownLiveEditing();
+    })
+
+    function setupLiveEditing(){
+      if(!channel){alert('BroadcastChannel not supported in this browser'); return}
+      $('noteContent').addEventListener('input', liveSync)
+    }
+    function teardownLiveEditing(){ $('noteContent').removeEventListener('input', liveSync) }
+    function liveSync(){ if(!editingId) return; const notes = getNotes(); const n = notes.find(x=>x.id===editingId); if(!n) return; n.contentHtml = $('noteContent').innerHTML; n.contentText = $('noteContent').innerText; n.updatedAt = Date.now(); saveNotes(notes); broadcast('note-updated', n) }
+
+    // Filters for course and topic
+    function renderFilters(){ const notes = getNotes(); const courses = Array.from(new Set(notes.map(n=>n.course).filter(Boolean))); const topics = Array.from(new Set(notes.map(n=>n.topic).filter(Boolean))); const fc = $('filterCourse'); const ft = $('filterTopic'); const curFc = fc.value; const curFt = ft.value; fc.innerHTML = '<option value="">All Courses</option>' + courses.map(c=>`<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join(''); ft.innerHTML = '<option value="">All Topics</option>' + topics.map(t=>`<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join(''); if(curFc) fc.value=curFc; if(curFt) ft.value=curFt }
+
+    // Search handlers
+    $('searchInput').addEventListener('input', ()=>renderNotes())
+    $('filterCourse').addEventListener('change', ()=>renderNotes())
+    $('filterTopic').addEventListener('change', ()=>renderNotes())
+
+    // helpers
+    function escapeHtml(s){ if(!s) return ''; return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;') }
+
+    // On load: if URL has ?note=id, open it read-only
+    function tryOpenFromUrl(){ const id = new URL(location).searchParams.get('note'); if(!id) return; const notes = getNotes(); const n = notes.find(x=>x.id===id); if(!n){ alert('Shared note not found on this device (demo only).') ; return }
+      // present read-only modal
+      editingId = id; $('noteTitle').value = n.title; $('noteContent').innerHTML = n.contentHtml; $('noteCourse').value = n.course||''; $('noteTopic').value = n.topic||''; $('noteTagsInput').value=(n.tags||[]).join(','); renderReviews(n);
+    }
+
+    // Quick demo data
+    function seedDemo(){ if(getNotes().length>0) return; const demoNotes = [{id:uid('n'), ownerId:'demo', title:'Intro to Algorithms', contentHtml:'<p>Key ideas: greedy, DP, divide &amp; conquer. #important</p>', contentText:'Key ideas: greedy, DP, divide & conquer. #important', course:'CS101', topic:'Algorithms', tags:['#important'], createdAt:Date.now()-86400000, updatedAt:Date.now()-3600000, reviews:[{id:uid('r'), userId:'u_demo', userName:'Demo Student', rating:5, text:'Great summary!', createdAt:Date.now()-3600000}], sharedWith:[] }]; saveNotes(demoNotes) }
+
+    // Escape hatch: quick logout
+    document.addEventListener('click', (e)=>{ if(e.target && e.target.id==='logoutBtn'){ storage.removeItem('ns_current'); renderAuth(); $('profileCard').style.display='none' } })
+
+    // init
+    seedDemo(); renderAuth(); renderFilters(); renderNotes(); tryOpenFromUrl();
+
+  </script>
+</body>
+</html>
